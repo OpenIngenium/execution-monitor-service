@@ -25,14 +25,14 @@ For the public-facing "what is this / how do I get started" introduction, see th
 
 EMS is a single-process Node.js service (Express + Socket.IO) whose entire behavior is implemented in one module, [`image/index.js`](../image/index.js). It relays two message types — `execution-event` and `procedure-event` — from a small set of trusted **publishers** to any number of **subscribers**, in real time, without persisting anything to disk or a database. There is no database, cache, or background job system anywhere in this repository.
 
-Two Socket.IO namespaces are created on the same HTTP server (`image/index.js:253-254`):
+Two Socket.IO namespaces are created on the same HTTP server (`image/index.js:299-300`):
 
 | Namespace | Purpose | Auth mechanism |
 |---|---|---|
-| `/api/v2/execution_event_publish` | Producers send `execution-event` / `procedure-event` messages | Shared secret query param (`EMS_SECRET`) |
-| `/api/v2/execution_event_subscribe` | Consumers receive events for rooms they join | RS256 JWT query param (`PUBLIC_PEM`) |
+| `/api/v2/execution_event_publish` | Producers send `execution-event` / `procedure-event` messages | Shared secret (`EMS_SECRET`) in the handshake `auth` payload (the `?secret=` query param is deprecated) |
+| `/api/v2/execution_event_subscribe` | Consumers receive events for rooms they join | RS256 JWT query param (`PUBLIC_PEM`) carrying the `basic` scope |
 
-Two plain HTTP routes are also registered on the same Express `app` (`image/index.js:250-251`):
+Two plain HTTP routes are also registered on the same Express `app` (`image/index.js:296-297`):
 
 - `GET /` — serves the static demo page `image/index.html`.
 - `GET /api/v2/health` — liveness check, returns `{"status":"OK","message":""}`.
