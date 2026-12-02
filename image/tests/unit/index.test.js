@@ -178,34 +178,78 @@ describe('healthHandler', () => {
   });
 });
 
-describe('createPubAuthMiddleware', () => {
-  test('calls next without error when the secret matches', () => {
-    const middleware = index.createPubAuthMiddleware('s3cret');
-    const next = jest.fn();
-
-    middleware({handshake: {query: {secret: 's3cret'}}}, next);
-
-    expect(next).toHaveBeenCalledWith();
+describe('secretsMatch', () => {
+  test('matches identical secrets', () => {
+    expect(index.secretsMatch('s3cret', 's3cret')).toBe(true);
   });
 
-  test('calls next with an authentication error when the secret does not match', () => {
-    const middleware = index.createPubAuthMiddleware('s3cret');
+  test('rejects different secrets, including ones of a different length', () => {
+    expect(index.secretsMatch('s3creT', 's3cret')).toBe(false);
+    expect(index.secretsMatch('s3cret-and-more', 's3cret')).toBe(false);
+  });
+});
+
+describe('createPubAuthMiddleware', () => {
+  function run(emsSecret, handshake) {
+    const log = createMockLogger();
     const next = jest.fn();
+    index.createPubAuthMiddleware(emsSecret, log)({handshake: {address: '10.0.0.9', ...handshake}}, next);
+    return {log, next};
+  }
 
-    middleware({handshake: {query: {secret: 'wrong'}}}, next);
-
+  function expectRejected(next) {
     expect(next).toHaveBeenCalledTimes(1);
     expect(next.mock.calls[0][0]).toBeInstanceOf(Error);
     expect(next.mock.calls[0][0].message).toBe('Authentication error.');
+  }
+
+  test('accepts the secret from the handshake auth payload', () => {
+    const {log, next} = run('s3cret', {auth: {secret: 's3cret'}, query: {}});
+
+    expect(next).toHaveBeenCalledWith();
+    expect(log.warning).not.toHaveBeenCalled();
   });
 
-  test('does not call next when no secret is provided (documented behavior)', () => {
-    const middleware = index.createPubAuthMiddleware('s3cret');
-    const next = jest.fn();
+  test('still accepts the secret from the query string, with a deprecation warning', () => {
+    const {log, next} = run('s3cret', {auth: {}, query: {secret: 's3cret'}});
 
-    middleware({handshake: {query: {}}}, next);
+    expect(next).toHaveBeenCalledWith();
+    expect(log.warning).toHaveBeenCalledWith(expect.stringContaining('deprecated'), '10.0.0.9');
+  });
 
-    expect(next).not.toHaveBeenCalled();
+  test('prefers the auth payload over the query string', () => {
+    const {next} = run('s3cret', {auth: {secret: 'wrong'}, query: {secret: 's3cret'}});
+
+    expectRejected(next);
+  });
+
+  test('rejects a wrong secret', () => {
+    const {log, next} = run('s3cret', {auth: {secret: 'wrong'}, query: {}});
+
+    expectRejected(next);
+    expect(log.warning).toHaveBeenCalledWith(expect.stringContaining('authentication failed'), 'wrong secret', '10.0.0.9');
+  });
+
+  test('rejects a missing secret instead of leaving the connection hanging', () => {
+    const {log, next} = run('s3cret', {auth: {}, query: {}});
+
+    expectRejected(next);
+    expect(log.warning).toHaveBeenCalledWith(expect.stringContaining('authentication failed'), 'no secret', '10.0.0.9');
+  });
+
+  test('rejects a handshake without auth or query objects', () => {
+    const {next} = run('s3cret', {});
+
+    expectRejected(next);
+  });
+
+  test('rejects every publisher when EMS_SECRET is not set, even with an empty secret', () => {
+    const empty = run('', {auth: {secret: ''}, query: {secret: ''}});
+    const other = run('', {auth: {secret: 'x'}, query: {}});
+
+    expectRejected(empty.next);
+    expectRejected(other.next);
+    expect(other.log.warning).toHaveBeenCalledWith(expect.stringContaining('authentication failed'), 'EMS_SECRET is not set', '10.0.0.9');
   });
 });
 
@@ -267,29 +311,72 @@ describe('createPubConnectionHandler', () => {
   });
 });
 
-describe('createSubAuthMiddleware', () => {
-  test('verifies the token and calls next without error', () => {
-    jwt.verify.mockReturnValue({});
-    const log = createMockLogger();
-    const middleware = index.createSubAuthMiddleware('PEM', log);
-    const next = jest.fn();
+describe('scopeNames', () => {
+  test('accepts object and string scopes', () => {
+    expect(index.scopeNames({scopes: [{scope: 'basic', venue_group_id: ''}, 'author', null]})).toEqual(['basic', 'author', null]);
+  });
 
-    middleware({handshake: {query: {token: 'tok'}}}, next);
+  test('returns no scopes when the claim is missing or not an array', () => {
+    expect(index.scopeNames({})).toEqual([]);
+    expect(index.scopeNames({scopes: 'basic'})).toEqual([]);
+    expect(index.scopeNames(undefined)).toEqual([]);
+  });
+});
+
+describe('createSubAuthMiddleware', () => {
+  function run(handshake) {
+    const log = createMockLogger();
+    const socket = {handshake: handshake, data: {}};
+    const next = jest.fn();
+    index.createSubAuthMiddleware('PEM', log)(socket, next);
+    return {log, socket, next};
+  }
+
+  test('verifies the token, requires basic (object form) and calls next without error', () => {
+    const decoded = {username: 'bob', scopes: [{scope: 'basic', venue_group_id: ''}]};
+    jwt.verify.mockReturnValue(decoded);
+
+    const {log, socket, next} = run({query: {token: 'tok'}});
 
     expect(jwt.verify).toHaveBeenCalledWith('tok', 'PEM', {algorithms: ['RS256']});
     expect(log.info).toHaveBeenCalledWith('jwt.verify ok');
     expect(next).toHaveBeenCalledWith();
+    expect(socket.data.user).toBe(decoded);
+  });
+
+  test('accepts basic in the plain string form (ingenium-lib tokens)', () => {
+    jwt.verify.mockReturnValue({username: 'script', scopes: ['basic', 'admin']});
+
+    const {next} = run({query: {token: 'tok'}});
+
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  test('rejects a valid token without the basic scope', () => {
+    jwt.verify.mockReturnValue({username: 'eve', scopes: [{scope: 'author'}]});
+
+    const {log, socket, next} = run({query: {token: 'tok'}});
+
+    expect(next.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect(next.mock.calls[0][0].message).toBe('Not authorized');
+    expect(log.warning).toHaveBeenCalledWith(expect.stringContaining('no basic scope'), 'eve');
+    expect(socket.data.user).toBeUndefined();
+  });
+
+  test('rejects a valid token without a scopes claim', () => {
+    jwt.verify.mockReturnValue({username: 'mallory'});
+
+    const {next} = run({query: {token: 'tok'}});
+
+    expect(next.mock.calls[0][0].message).toBe('Not authorized');
   });
 
   test('calls next with an error when token verification fails', () => {
     jwt.verify.mockImplementation(() => {
       throw new Error('bad token');
     });
-    const log = createMockLogger();
-    const middleware = index.createSubAuthMiddleware('PEM', log);
-    const next = jest.fn();
 
-    middleware({handshake: {query: {token: 'tok'}}}, next);
+    const {log, next} = run({query: {token: 'tok'}});
 
     expect(log.error).toHaveBeenCalled();
     expect(next).toHaveBeenCalledTimes(1);
@@ -298,11 +385,7 @@ describe('createSubAuthMiddleware', () => {
   });
 
   test('calls next with an error when no token is provided', () => {
-    const log = createMockLogger();
-    const middleware = index.createSubAuthMiddleware('PEM', log);
-    const next = jest.fn();
-
-    middleware({handshake: {query: {}}}, next);
+    const {next} = run({query: {}});
 
     expect(jwt.verify).not.toHaveBeenCalled();
     expect(next.mock.calls[0][0].message).toBe('No authentication info was provided.');
@@ -423,6 +506,18 @@ describe('createApp', () => {
 
     expect(server).toBeDefined();
     expect(express).toHaveBeenCalledTimes(1);
+  });
+
+  test('warns at startup when EMS_SECRET is not set', () => {
+    const server = index.createApp({});
+
+    expect(server.log.warning).toHaveBeenCalledWith(expect.stringContaining('EMS_SECRET is not set'));
+  });
+
+  test('does not warn when EMS_SECRET is set', () => {
+    const server = index.createApp({EMS_SECRET: 's3cret'});
+
+    expect(server.log.warning).not.toHaveBeenCalled();
   });
 });
 
