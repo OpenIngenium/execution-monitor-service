@@ -26,7 +26,7 @@ cd image
 npm start        # equivalent to: node index.js
 ```
 
-This calls `start(process.env)` via the `require.main === module` guard at `image/index.js:296-298`, which in turn calls `createApp(process.env)` and then `server.http.listen(port, ...)`. With no environment variables set, it listens on port `3000` with `LOG_LEVEL=debug`, empty `EMS_SECRET`, and empty `PUBLIC_PEM` (see [Configuration](Configuration.md) for full defaults and their practical effects, e.g. subscriber auth will always fail with an empty `PUBLIC_PEM`).
+This calls `start(process.env)` via the `require.main === module` guard at `image/index.js:344-346`, which in turn calls `createApp(process.env)` and then `server.http.listen(port, ...)`. With no environment variables set, it listens on port `3000` with `LOG_LEVEL=debug`, empty `EMS_SECRET`, and empty `PUBLIC_PEM` (see [Configuration](Configuration.md) for full defaults and their practical effects, e.g. subscriber auth will always fail with an empty `PUBLIC_PEM`).
 
 Verify it's up:
 
@@ -58,9 +58,9 @@ cd image
 node --inspect index.js
 ```
 
-Because every handler and middleware factory is exported (`image/index.js:280-293`), individual pieces can also be exercised directly from a Node REPL or a scratch script via `require('./index')` without booting a full server — this is the same approach the unit tests use (see [Testing](Testing.md)).
+Because every handler and middleware factory is exported (`image/index.js:326-341`), individual pieces can also be exercised directly from a Node REPL or a scratch script via `require('./index')` without booting a full server — this is the same approach the unit tests use (see [Testing](Testing.md)).
 
-Log output is controlled by `LOG_LEVEL` (see [Configuration](Configuration.md)); setting `LOG_LEVEL=trace` surfaces the most detail, including full JSON payloads of incoming `execution-event` messages (`image/index.js:117`).
+Log output is controlled by `LOG_LEVEL` (see [Configuration](Configuration.md)); setting `LOG_LEVEL=trace` surfaces the most detail, including full JSON payloads of incoming `execution-event` messages (`image/index.js:147`).
 
 ## Making a change safely
 
