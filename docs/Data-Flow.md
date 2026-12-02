@@ -11,22 +11,23 @@ Client dials /api/v2/execution_event_subscribe with ?execution_id=&token=
 → createSubAuthMiddleware: token present? no  → next(Error('No authentication info was provided.')) → connection rejected
                                     → yes → jwt.verify(token, PUBLIC_PEM, {algorithms:['RS256']})
                                               → throws → log.error(...) → next(Error('Authentication error')) → rejected
-                                              → ok    → log.info('jwt.verify ok') → next() → connection accepted
+                                              → ok    → log.info('jwt.verify ok')
+                                                         → 'basic' in scopes? no  → next(Error('Not authorized')) → rejected
+                                                                            → yes → socket.data.user = token → next() → connection accepted
 → createSubConnectionHandler(log) runs for the new socket
 → handshake.query.execution_id present? → socket.join(execution_id)   [else: log.warning, no room joined]
 → socket now sits idle, listening for 'set-execution-id', 'set-procedure-id', 'disconnect'
 ```
 
-Relevant code: `createSubAuthMiddleware` (`image/index.js:152-167`), `createSubConnectionHandler` (`image/index.js:172-212`).
+Relevant code: `createSubAuthMiddleware` (`image/index.js:182-203`), `createSubConnectionHandler` (`image/index.js:208-248`).
 
 ## Workflow 2 — Publisher connects and sends an execution-event
 
 ```text
-Client dials /api/v2/execution_event_publish with ?secret=
-→ createPubAuthMiddleware: secret query param present?
-      → no        → next() is never called → handshake does not complete (see Troubleshooting)
-      → yes, mismatched → next(Error('Authentication error.')) → rejected
-      → yes, matches EMS_SECRET → next() → connection accepted
+Client dials /api/v2/execution_event_publish with auth: { secret }   (or the deprecated ?secret=, which logs a warning)
+→ createPubAuthMiddleware: EMS_SECRET set and secret matches (constant-time)?
+      → yes → next() → connection accepted
+      → no (wrong secret, no secret, or EMS_SECRET unset) → log.warning(reason) → next(Error('Authentication error.')) → rejected
 → createPubConnectionHandler(io_em_sub, log) runs for the new socket
 → log.info('io_em_pub new connection: %s', address)
 → socket listens for 'execution-event', 'procedure-event', 'disconnect'
@@ -38,7 +39,7 @@ Publisher emits 'execution-event' { execution_id, event, user_name }
       → yes → io_em_sub.to(execution_id).emit('execution-event', msg)
 ```
 
-Relevant code: `createPubAuthMiddleware` (`image/index.js:96-106`), `createPubConnectionHandler` (`image/index.js:111-147`).
+Relevant code: `createPubAuthMiddleware` (`image/index.js:110-127`), `createPubConnectionHandler` (`image/index.js:141-177`).
 
 ## Workflow 3 — End-to-end delivery (publish → subscribe)
 
@@ -52,11 +53,11 @@ sequenceDiagram
     participant Pub as Publisher client
 
     Sub->>SubNS: connect ?execution_id=exec-123&token=JWT
-    SubNS->>SubNS: createSubAuthMiddleware verifies JWT via PUBLIC_PEM
+    SubNS->>SubNS: createSubAuthMiddleware verifies JWT via PUBLIC_PEM and requires 'basic'
     SubNS->>SubNS: createSubConnectionHandler: socket.join('exec-123')
 
-    Pub->>PubNS: connect ?secret=EMS_SECRET
-    PubNS->>PubNS: createPubAuthMiddleware compares secret
+    Pub->>PubNS: connect, auth: { secret: EMS_SECRET }
+    PubNS->>PubNS: createPubAuthMiddleware compares secret (constant-time)
 
     Pub->>PubNS: emit('execution-event', {execution_id:'exec-123', event:'started', user_name:'jdoe'})
     PubNS->>PubNS: createPubConnectionHandler reads msg.execution_id
