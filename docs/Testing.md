@@ -52,11 +52,13 @@ Every exported function in `image/index.js` has a corresponding `describe` block
 
 - `parseTimeoutSecs`: numeric string, non-numeric string, `undefined`.
 - `formatLogMessage`: message + meta present, both empty, empty meta object.
-- `createPubAuthMiddleware`: matching secret, mismatched secret, and the no-secret-provided case (asserts `next` is *not* called — see [Core Components](Core-Components.md)).
+- `secretsMatch`: equal, different, and different-length secrets.
+- `createPubAuthMiddleware`: secret in `auth`; secret in the query string (accepted, with a deprecation warning); `auth` preferred over the query; wrong secret; missing secret (rejected, not left hanging); no `auth`/`query` objects; `EMS_SECRET` unset (every publisher rejected, even with an empty secret).
 - `createPubConnectionHandler`: forwarding + warning branches for both `execution-event` and `procedure-event`, plus `disconnect` logging.
-- `createSubAuthMiddleware`: valid token, `jwt.verify` throwing, and missing token.
+- `scopeNames`: object and string scopes; missing or non-array claim.
+- `createSubAuthMiddleware`: token with `basic` (object form and string form), token without `basic`, token without a `scopes` claim, `jwt.verify` throwing, and missing token.
 - `createSubConnectionHandler`: room joins/warnings at connect time and via `set-execution-id`/`set-procedure-id`, plus `connect`/`disconnect` logging.
-- `createApp`: full wiring assertions (routes, namespaces, middleware, CORS/ping options) and the `env`-omitted (`process.env`) fallback branch.
+- `createApp`: full wiring assertions (routes, namespaces, middleware, CORS/ping options), the `env`-omitted (`process.env`) fallback branch, and the startup warning when `EMS_SECRET` is unset (and its absence when set).
 - `start`: default port, environment-provided port, and the `env`-omitted fallback branch.
 
 ## Running tests

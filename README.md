@@ -34,7 +34,7 @@ It is intended to be run as a lightweight, stateless microservice — event data
 - **Real-time event streaming** over Socket.IO for `execution-event` and `procedure-event` messages.
 - **Per-execution / per-procedure rooms** — subscribers only receive events for the execution ID (or procedure ID + version) they care about.
 - **Two isolated namespaces** — a publish namespace (`/api/v2/execution_event_publish`) for trusted producers and a subscribe namespace (`/api/v2/execution_event_subscribe`) for consumers, each with its own authentication.
-- **Shared-secret authentication** for publishers and **RS256 JWT verification** for subscribers.
+- **Shared-secret authentication** for publishers (handshake `auth` payload, constant-time compare) and **RS256 JWT verification with the `basic` scope** for subscribers.
 - **Health check endpoint** (`/api/v2/health`) suitable for container/orchestrator liveness checks.
 - **Structured logging** via [winston](https://github.com/winstonjs/winston) with configurable log level and custom severity levels (`critical`, `error`, `warning`, `info`, `debug`, `trace`).
 - **Minimal browser demo page** (`image/index.html`) for manually testing a subscription without writing any code.
@@ -84,13 +84,13 @@ npm ci
 
 ### Publishing events
 
-Producers connect to the **publish** namespace and authenticate with a shared secret (`EMS_SECRET`) passed as a query parameter. The examples below use the [`socket.io-client`](https://www.npmjs.com/package/socket.io-client) library, which any Socket.IO v4-compatible client (Node.js, browser, etc.) can substitute — it is not a dependency of this service itself.
+Producers connect to the **publish** namespace and authenticate with a shared secret (`EMS_SECRET`) sent in the Socket.IO handshake `auth` payload (not in the URL). The older `?secret=` query parameter still works but logs a deprecation warning. A wrong or missing secret, or an unset `EMS_SECRET` on the server, is refused with a `connect_error`. The examples below use the [`socket.io-client`](https://www.npmjs.com/package/socket.io-client) library, which any Socket.IO v4-compatible client (Node.js, browser, etc.) can substitute — it is not a dependency of this service itself.
 
 ```js
 const { io } = require('socket.io-client');
 
 const publisher = io('http://localhost:3000/api/v2/execution_event_publish', {
-  query: { secret: process.env.EMS_SECRET }
+  auth: { secret: process.env.EMS_SECRET }
 });
 
 publisher.emit('execution-event', {
@@ -112,7 +112,7 @@ publisher.emit('procedure-event', {
 
 ### Subscribing to events
 
-Consumers connect to the **subscribe** namespace and authenticate with an RS256-signed JWT (verified against `PUBLIC_PEM`):
+Consumers connect to the **subscribe** namespace and authenticate with an RS256-signed JWT (verified against `PUBLIC_PEM`) whose `scopes` claim includes `basic`; other tokens are refused with `connect_error` (`Not authorized`):
 
 ```js
 const { io } = require('socket.io-client');
@@ -147,8 +147,8 @@ The service is configured entirely through environment variables:
 | `PING_TIMEOUT_SECS`  | Socket.IO `pingTimeout`, in seconds.                                                          | `30`      |
 | `PING_INTERVAL_SECS` | Socket.IO `pingInterval`, in seconds.                                                         | `35`      |
 | `MAX_HTTP_BUFFER_SIZE` | Socket.IO `maxHttpBufferSize`, in bytes. Increase if large event payloads (e.g. large `import_procedure_section` results) are being dropped with `transport error` disconnects. | `5000000000` (5GB) |
-| `EMS_SECRET`         | Shared secret required by clients connecting to `/api/v2/execution_event_publish`.            | `''`      |
-| `PUBLIC_PEM`         | RSA public key (PEM) used to verify RS256 JWTs presented on `/api/v2/execution_event_subscribe`. | `''`      |
+| `EMS_SECRET`         | Shared secret required by clients connecting to `/api/v2/execution_event_publish` (sent as `auth: { secret }`). If unset, every publisher is refused and a warning is logged at startup. | `''`      |
+| `PUBLIC_PEM`         | RSA public key (PEM) used to verify RS256 JWTs presented on `/api/v2/execution_event_subscribe` (the token must also carry the `basic` scope). | `''`      |
 
 ## Project Structure
 

@@ -4,7 +4,7 @@ See also: [Core Components](Core-Components.md) · [Data Flow](Data-Flow.md) · 
 
 ## Overview
 
-The entire service is assembled by a single factory function, `createApp(env)` (`image/index.js:218-263`), which is called once from `start(env)` (`image/index.js:268-278`). `createApp` builds and wires together, in order:
+The entire service is assembled by a single factory function, `createApp(env)` (`image/index.js:254-309`), which is called once from `start(env)` (`image/index.js:314-324`). `createApp` builds and wires together, in order:
 
 1. An Express `app`.
 2. A Node `http.Server` wrapping that app.
@@ -43,20 +43,21 @@ flowchart TB
     end
 ```
 
-The key architectural point is the closure in `createApp` (`image/index.js:256-257`): `createPubConnectionHandler` is given a direct reference to the **subscribe namespace object**, not a message queue or event bus. This is what lets a publisher's message be broadcast into subscribe-namespace rooms — the two namespaces are coupled in-process, in memory, with no intermediary.
+The key architectural point is the closure in `createApp` (`image/index.js:302-303`): `createPubConnectionHandler` is given a direct reference to the **subscribe namespace object**, not a message queue or event bus. This is what lets a publisher's message be broadcast into subscribe-namespace rooms — the two namespaces are coupled in-process, in memory, with no intermediary.
 
 ## Major components and responsibilities
 
 | Component | Where | Responsibility |
 |---|---|---|
-| `createApp` | `image/index.js:218-263` | Assembles and wires every other component; the single source of truth for how the app is constructed |
-| `start` | `image/index.js:268-278` | Calls `createApp`, then binds the HTTP server to `env.PORT` (default `3000`) |
-| `createLogger` | `image/index.js:53-70` | Builds the winston logger used by every handler; reads `env.LOG_LEVEL` |
-| `rootHandler` / `healthHandler` | `image/index.js:75-91` | Plain Express route handlers (static file, JSON health payload) |
-| `createPubAuthMiddleware` | `image/index.js:96-106` | Socket.IO namespace middleware; gates connections to the publish namespace on a shared secret |
-| `createPubConnectionHandler` | `image/index.js:111-147` | Per-socket handler on the publish namespace; listens for `execution-event`/`procedure-event` and forwards them into subscribe-namespace rooms |
-| `createSubAuthMiddleware` | `image/index.js:152-167` | Socket.IO namespace middleware; gates connections to the subscribe namespace on a JWT |
-| `createSubConnectionHandler` | `image/index.js:172-212` | Per-socket handler on the subscribe namespace; joins rooms on connect and on `set-execution-id`/`set-procedure-id` |
+| `createApp` | `image/index.js:254-309` | Assembles and wires every other component; the single source of truth for how the app is constructed |
+| `start` | `image/index.js:314-324` | Calls `createApp`, then binds the HTTP server to `env.PORT` (default `3000`) |
+| `createLogger` | `image/index.js:54-71` | Builds the winston logger used by every handler; reads `env.LOG_LEVEL` |
+| `rootHandler` / `healthHandler` | `image/index.js:76-92` | Plain Express route handlers (static file, JSON health payload) |
+| `secretsMatch` / `scopeNames` | `image/index.js:98-102`, `image/index.js:133-136` | Helpers: constant-time secret comparison; scope names from a token (object or string form) |
+| `createPubAuthMiddleware` | `image/index.js:110-127` | Socket.IO namespace middleware; gates connections to the publish namespace on a shared secret (handshake `auth`, constant-time compare) |
+| `createPubConnectionHandler` | `image/index.js:141-177` | Per-socket handler on the publish namespace; listens for `execution-event`/`procedure-event` and forwards them into subscribe-namespace rooms |
+| `createSubAuthMiddleware` | `image/index.js:182-203` | Socket.IO namespace middleware; gates connections to the subscribe namespace on a JWT carrying the `basic` scope |
+| `createSubConnectionHandler` | `image/index.js:208-248` | Per-socket handler on the subscribe namespace; joins rooms on connect and on `set-execution-id`/`set-procedure-id` |
 
 There is no separate "service", "controller", or "repository" layer — all responsibilities above are implemented as small, independently exported, independently testable functions in one file. This is why [Core Components](Core-Components.md) documents them individually rather than by class.
 
@@ -66,14 +67,14 @@ The repository contains no database client, cache client, queue client, or files
 
 ## Control flow of `createApp(env)`
 
-1. Default `env` to `process.env` if not supplied (`image/index.js:219`).
-2. Create the Express `app` and wrap it in an `http.Server` (`image/index.js:221-222`).
-3. Resolve ping timing from `env.PING_TIMEOUT_SECS` / `env.PING_INTERVAL_SECS` via `parseTimeoutSecs`, converting seconds to milliseconds (`image/index.js:224-228`).
-4. Construct the Socket.IO `Server` with `pingTimeout`, `pingInterval`, `allowEIO3: true`, and `cors: { origin: true, methods: ['GET', 'POST'] }` (`image/index.js:233-241`).
-5. Create the logger via `createLogger(env)` (`image/index.js:243`).
-6. Resolve `public_pem` and `ems_secret` from `env.PUBLIC_PEM` / `env.EMS_SECRET`, defaulting to `''` (`image/index.js:245-246`).
-7. Register the two Express routes (`image/index.js:250-251`).
-8. Create the two namespaces via `io.of(...)` and attach middleware + connection handler to each (`image/index.js:253-260`).
+1. Default `env` to `process.env` if not supplied (`image/index.js:255`).
+2. Create the Express `app` and wrap it in an `http.Server` (`image/index.js:257-258`).
+3. Resolve ping timing from `env.PING_TIMEOUT_SECS` / `env.PING_INTERVAL_SECS` via `parseTimeoutSecs`, converting seconds to milliseconds (`image/index.js:260-264`).
+4. Construct the Socket.IO `Server` with `pingTimeout`, `pingInterval`, `allowEIO3: true`, and `cors: { origin: true, methods: ['GET', 'POST'] }` (`image/index.js:275-284`).
+5. Create the logger via `createLogger(env)` (`image/index.js:286`).
+6. Resolve `public_pem` and `ems_secret` from `env.PUBLIC_PEM` / `env.EMS_SECRET`, defaulting to `''` (`image/index.js:288-289`).
+7. Register the two Express routes (`image/index.js:296-297`).
+8. Create the two namespaces via `io.of(...)` and attach middleware + connection handler to each (`image/index.js:299-306`).
 9. Return the assembled object.
 
 ## Why two namespaces instead of one

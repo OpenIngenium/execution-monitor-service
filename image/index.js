@@ -3,6 +3,7 @@ var httpModule = require('http');
 var socketIo = require('socket.io');
 var winston = require('winston');
 var util = require('util');
+var crypto = require('crypto');
 var jwt = require('jsonwebtoken');
 
 /**
@@ -91,18 +92,47 @@ function healthHandler(req, res) {
 }
 
 /**
- * Authentication middleware for the publish namespace.
+ * Constant-time string comparison. Both values are hashed first so that inputs
+ * of different lengths can be compared without leaking their length.
  */
-function createPubAuthMiddleware(emsSecret) {
+function secretsMatch(given, expected) {
+  var a = crypto.createHash('sha256').update(String(given)).digest();
+  var b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Authentication middleware for the publish namespace.
+ * The secret is read from the handshake `auth` payload; the `secret` query
+ * parameter is still accepted (deprecated, it ends up in URLs and proxy logs).
+ * Every failure calls next(err), so a rejected publisher never hangs.
+ */
+function createPubAuthMiddleware(emsSecret, log) {
   return function(socket, next) {
-    if (socket.handshake.query && socket.handshake.query.secret) {
-      if (socket.handshake.query.secret == emsSecret) {
-        next();
-      } else {
-        return next(new Error('Authentication error.'));
-      }
+    var handshake = socket.handshake;
+    var secret = handshake.auth && handshake.auth.secret;
+    if (!secret && handshake.query && handshake.query.secret) {
+      secret = handshake.query.secret;
+      log.warning('io_em_pub secret sent in the query string (deprecated): send it in the handshake auth payload. address: %s', handshake.address);
     }
+
+    if (emsSecret && secret && secretsMatch(secret, emsSecret)) {
+      return next();
+    }
+
+    log.warning('io_em_pub authentication failed (%s). address: %s',
+      !emsSecret ? 'EMS_SECRET is not set' : (secret ? 'wrong secret' : 'no secret'), handshake.address);
+    return next(new Error('Authentication error.'));
   };
+}
+
+/**
+ * Names of the scopes in a decoded token. Scopes may be `{ scope, venue_group_id }`
+ * objects (auth-service) or plain strings (ingenium-lib).
+ */
+function scopeNames(decoded) {
+  var scopes = decoded && Array.isArray(decoded.scopes) ? decoded.scopes : [];
+  return scopes.map(function(s) { return s && s.scope ? s.scope : s; });
 }
 
 /**
@@ -153,8 +183,14 @@ function createSubAuthMiddleware(publicPem, log) {
   return function(socket, next) {
     if (socket.handshake.query && socket.handshake.query.token) {
       try {
-        jwt.verify(socket.handshake.query.token, publicPem, {algorithms: ['RS256']});
+        var decoded = jwt.verify(socket.handshake.query.token, publicPem, {algorithms: ['RS256']});
         log.info('jwt.verify ok');
+        // Watching executions and procedures requires 'basic' (decision D1)
+        if (scopeNames(decoded).indexOf('basic') === -1) {
+          log.warning('io_em_sub rejected: token has no basic scope. user: %s', decoded.username);
+          return next(new Error('Not authorized'));
+        }
+        socket.data.user = decoded;
         next();
       } catch (e) {
         log.error('jwt.verify error: %s', e);
@@ -253,6 +289,9 @@ function createApp(env) {
   var ems_secret = env.EMS_SECRET || '';
 
   log.info(`pingTimeout: ${ping_timeout_ms} pingInterval: ${ping_interval_ms}`);
+  if (!ems_secret) {
+    log.warning('EMS_SECRET is not set: every publisher will be refused, so no execution events will be relayed.');
+  }
 
   app.get('/', rootHandler);
   app.get('/api/v2/health', healthHandler);
@@ -260,7 +299,7 @@ function createApp(env) {
   const io_em_pub = io.of('/api/v2/execution_event_publish');
   const io_em_sub = io.of('/api/v2/execution_event_subscribe');
 
-  io_em_pub.use(createPubAuthMiddleware(ems_secret))
+  io_em_pub.use(createPubAuthMiddleware(ems_secret, log))
     .on('connection', createPubConnectionHandler(io_em_sub, log));
 
   io_em_sub.use(createSubAuthMiddleware(public_pem, log))
@@ -291,6 +330,8 @@ module.exports = {
   createLogger: createLogger,
   rootHandler: rootHandler,
   healthHandler: healthHandler,
+  secretsMatch: secretsMatch,
+  scopeNames: scopeNames,
   createPubAuthMiddleware: createPubAuthMiddleware,
   createPubConnectionHandler: createPubConnectionHandler,
   createSubAuthMiddleware: createSubAuthMiddleware,

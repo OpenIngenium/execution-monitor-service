@@ -16,15 +16,15 @@ There is no plugin system, hook registry, or dynamic module loading in this repo
 
 ### Adding a new HTTP route
 
-Follow the `rootHandler`/`healthHandler` pattern (`image/index.js:75-91`):
+Follow the `rootHandler`/`healthHandler` pattern (`image/index.js:76-92`):
 
 1. Write a plain `(req, res) => {...}` handler function.
-2. Register it in `createApp` next to the existing routes: `app.get('/your/path', yourHandler);` (`image/index.js:250-251`).
-3. Add the handler to `module.exports` (`image/index.js:280-293`) so it can be unit-tested directly, the same way `rootHandler`/`healthHandler` are tested in `image/tests/unit/index.test.js:159-179`.
+2. Register it in `createApp` next to the existing routes: `app.get('/your/path', yourHandler);` (`image/index.js:296-297`).
+3. Add the handler to `module.exports` (`image/index.js:326-341`) so it can be unit-tested directly, the same way `rootHandler`/`healthHandler` are tested in `image/tests/unit/index.test.js:159-179`.
 
 ### Adding a new Socket.IO event
 
-Follow the `execution-event`/`procedure-event` pattern inside `createPubConnectionHandler` (`image/index.js:111-147`) or the `set-execution-id`/`set-procedure-id` pattern inside `createSubConnectionHandler` (`image/index.js:172-212`):
+Follow the `execution-event`/`procedure-event` pattern inside `createPubConnectionHandler` (`image/index.js:141-177`) or the `set-execution-id`/`set-procedure-id` pattern inside `createSubConnectionHandler` (`image/index.js:208-248`):
 
 1. Register `socket.on('your-event', function(msg) {...})` inside the relevant connection-handler factory.
 2. Validate whatever field the routing depends on (following the existing truthiness-check + `log.warning` pattern for missing fields).
